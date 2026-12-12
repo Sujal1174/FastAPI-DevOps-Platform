@@ -7,6 +7,8 @@ services:
     ports:
       - "8000:8000"
     environment:
+      # Match the Helm chart: one worker per container for consistent metrics.
+      WEB_CONCURRENCY: "1"
       DATABASE_URL: postgresql://devops:devops@postgres:5432/devopsdb
       REDIS_URL: redis://redis:6379/0
       CACHE_TTL_SECONDS: "60"
