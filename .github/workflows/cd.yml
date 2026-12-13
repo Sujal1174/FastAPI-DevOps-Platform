@@ -75,7 +75,14 @@ jobs:
           echo "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
 
+      - name: Record deployed revision
+        id: baseline
+        run: |
+          revision=$(helm history "$RELEASE" -n "$NAMESPACE-staging" -o json | jq -er '[.[] | select(.status == "deployed")] | last | .revision')
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
       - name: Helm upgrade
+        id: upgrade
         run: |
           helm upgrade "$RELEASE" ./helm/devops-platform \
             -n "$NAMESPACE-staging" \
@@ -85,11 +92,18 @@ jobs:
             --wait --timeout 3m
 
       - name: Smoke test
-        run: curl -sf --retry 5 --retry-delay 5 "${{ vars.STAGING_URL }}/health"
+        id: smoke
+        run: curl -fsS --retry 5 --retry-delay 5 --max-time 10 "${{ vars.STAGING_URL }}/health"
 
       - name: Rollback
-        if: failure()
-        run: helm rollback "$RELEASE" -n "$NAMESPACE-staging" --wait --timeout 3m || true
+        if: failure() && steps.baseline.outputs.revision != '' && (steps.upgrade.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        env:
+          PREVIOUS_REVISION: ${{ steps.baseline.outputs.revision }}
+        run: |
+          current=$(helm history "$RELEASE" -n "$NAMESPACE-staging" -o json | jq -er 'last | .revision')
+          if [ "$current" != "$PREVIOUS_REVISION" ]; then
+            helm rollback "$RELEASE" "$PREVIOUS_REVISION" -n "$NAMESPACE-staging" --wait --timeout 3m
+          fi
 
   deploy-production:
     name: Deploy to Production
@@ -120,7 +134,14 @@ jobs:
           echo "$KUBE_CONFIG" | base64 -d > "$RUNNER_TEMP/kubeconfig"
           echo "KUBECONFIG=$RUNNER_TEMP/kubeconfig" >> "$GITHUB_ENV"
 
+      - name: Record deployed revision
+        id: baseline
+        run: |
+          revision=$(helm history "$RELEASE" -n "$NAMESPACE" -o json | jq -er '[.[] | select(.status == "deployed")] | last | .revision')
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+
       - name: Helm upgrade
+        id: upgrade
         run: |
           helm upgrade "$RELEASE" ./helm/devops-platform \
             -n "$NAMESPACE" \
@@ -132,6 +153,16 @@ jobs:
       - name: Smoke test
         run: curl -sf --retry 5 --retry-delay 5 "${{ vars.PROD_URL }}/health"
 
+      - name: Smoke test
+        id: smoke
+        run: curl -fsS --retry 5 --retry-delay 5 --max-time 10 "${{ vars.PROD_URL }}/health"
+
       - name: Rollback
-        if: failure()
-        run: helm rollback "$RELEASE" -n "$NAMESPACE" --wait --timeout 3m || true
+        if: failure() && steps.baseline.outputs.revision != '' && (steps.upgrade.outcome == 'failure' || steps.smoke.outcome == 'failure')
+        env:
+          PREVIOUS_REVISION: ${{ steps.baseline.outputs.revision }}
+        run: |
+          current=$(helm history "$RELEASE" -n "$NAMESPACE" -o json | jq -er 'last | .revision')
+          if [ "$current" != "$PREVIOUS_REVISION" ]; then
+            helm rollback "$RELEASE" "$PREVIOUS_REVISION" -n "$NAMESPACE" --wait --timeout 3m
+          fi
