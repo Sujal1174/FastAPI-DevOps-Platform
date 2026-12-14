@@ -1,5 +1,5 @@
 terraform {
-  required_version = ">= 1.8"
+  required_version = ">= 1.10"
 
   required_providers {
     aws = {
@@ -9,11 +9,8 @@ terraform {
   }
 
   backend "s3" {
-    bucket         = "devops-platform-tfstate"
-    key            = "prod/terraform.tfstate"
-    region         = "eu-west-1"
-    encrypt        = true
-    dynamodb_table = "devops-platform-tfstate-lock"
+    encrypt      = true
+    use_lockfile = true
   }
 }
 
@@ -79,7 +76,7 @@ module "eks" {
 }
 
 resource "aws_db_subnet_group" "main" {
-  name       = "${var.project_name}-db-subnet-group"
+  name       = "${var.project_name}-${var.environment}-db-subnet-group"
   subnet_ids = module.vpc.private_subnets
 }
 

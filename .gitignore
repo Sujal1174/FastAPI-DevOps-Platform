@@ -16,6 +16,9 @@ __pycache__/
 *.tfstate
 *.tfstate.backup
 *.tfplan
+*.tfbackend
+*.tfvars
+*.tfvars.json
 .terraform.lock.hcl
 terraform/.terraform/
 

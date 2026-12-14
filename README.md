@@ -201,16 +201,15 @@ To send traces, set `env.OTEL_EXPORTER_OTLP_ENDPOINT` to your OTLP HTTP collecto
 
 ## Deploy Infrastructure (Terraform)
 
-```bash
-cd terraform
-terraform init
-terraform plan  -var="environment=staging" -var="db_password=SECRET"
-terraform apply -var="environment=staging" -var="db_password=SECRET"
+Validate infrastructure locally without accessing AWS or provisioning resources:
 
-aws eks update-kubeconfig --name $(terraform output -raw eks_cluster_name)
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\terraform-check.ps1
 ```
 
-> **Cost note:** EKS (~$0.10/hr) + RDS. Run `terraform destroy` when done.
+Before deploying to AWS, configure an account-owned S3 state backend with a separate key for each environment using `terraform/backend.tfbackend.example`, and review the prerequisites in [Infrastructure validation](docs/terraform-validation.md).
+
+> **Cost note:** EKS, worker nodes, NAT gateways, and RDS may incur charges. Local validation does not provision them.
 
 ---
 
