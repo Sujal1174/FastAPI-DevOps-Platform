@@ -84,8 +84,8 @@ Target AWS setup from `terraform/` and the Helm chart. AWS deployment has not be
 Prerequisites: Docker + Docker Compose
 
 ```bash
-git clone https://github.com/Sujal1174/DevOps-Platform.git
-cd DevOps-Platform
+git clone https://github.com/Sujal1174/FastAPI-DevOps-Platform.git
+cd FastAPI-DevOps-Platform
 
 docker compose up -d --build
 ```
@@ -282,11 +282,3 @@ DevOps-Platform/
 - Shared rate-limit storage and multi-replica metrics collection
 
 ---
-
-## License
-
-MIT
-
-## Credits
-
-Based on the original [DevOps Platform](https://github.com/APapafragkakis/DevOps-Platform) by **Alexandros Papafragkakis (APapafragkakis)**, licensed under the MIT License. The original application and architecture are retained; this version adds local verification, operational improvements, dashboard provisioning, safer rollback handling, and infrastructure documentation.

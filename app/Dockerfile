@@ -1,10 +1,14 @@
-FROM python:3.12-slim AS builder
+FROM python:3.12-slim AS base
+
+RUN python -m pip install --no-cache-dir --upgrade pip "setuptools>=78.1.1"
+
+FROM base AS builder
 
 WORKDIR /app
 COPY requirements.txt .
-RUN pip install --upgrade pip setuptools && pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
-FROM python:3.12-slim
+FROM base
 
 WORKDIR /app
 
