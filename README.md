@@ -2,7 +2,7 @@
 
 A FastAPI service with the full delivery setup around it: CI/CD on GitHub Actions, a Helm chart tested on Kubernetes in CI, Terraform for AWS, and metrics and tracing.
 
-I built it as a hands-on backend and DevOps project during my MSc in Computer Science.
+Maintained by [Sujal Singh](https://github.com/Sujal1174) as a hands-on backend and DevOps project, with reproducible local testing, observability, Kubernetes verification, rollback testing, and infrastructure validation.
 
 ---
 
@@ -18,7 +18,7 @@ I built it as a hands-on backend and DevOps project during my MSc in Computer Sc
 
 ## Architecture
 
-Target AWS setup from `terraform/` and the Helm chart. It is not deployed anywhere right now, the chart is tested on kind in CI instead.
+Target AWS setup from `terraform/` and the Helm chart. AWS deployment has not been performed in this project checkout. The chart has been verified locally on Docker Desktop Kubernetes, and the CI workflow defines a kind end-to-end test.
 
 ```
                          ┌──────────────────────────────────┐
@@ -84,7 +84,7 @@ Target AWS setup from `terraform/` and the Helm chart. It is not deployed anywhe
 Prerequisites: Docker + Docker Compose
 
 ```bash
-git clone https://github.com/APapafragkakis/DevOps-Platform
+git clone https://github.com/Sujal1174/DevOps-Platform.git
 cd DevOps-Platform
 
 docker compose up -d --build
@@ -98,7 +98,13 @@ docker compose up -d --build
 | Prometheus | http://localhost:9090          |
 | Jaeger UI  | http://localhost:16686         |
 
-Grafana comes with Prometheus already added as a data source. Traces show up in Jaeger under the `devops-platform` service after a few requests.
+Grafana comes with Prometheus already added as a data source and provisions the [API overview dashboard](http://localhost:3000/d/devops-api-overview). Traces show up in Jaeger under the `devops-platform` service after a few requests.
+
+The Compose stack uses development-only credentials and published local services. Do not expose this configuration to an untrusted network.
+
+## Local verification
+
+The local Windows/Docker Desktop verification results and commands are collected in [Verification and deployment notes](docs/verification.md). Recorded results include 17/17 pytest tests with 89.82% coverage, a controlled k6 run with 24.8 ms p95 latency and zero failed requests out of 71, Kubernetes scaling and rolling restart, Helm failed-upgrade recovery, and backend-free Terraform validation. Remote GitHub Actions execution and AWS deployment are separate, unverified activities.
 
 ---
 
@@ -178,7 +184,7 @@ git tag v3.0.0
 git push origin v3.0.0
 ```
 
-CI runs on the tag, pushes `ghcr.io/apapafragkakis/devops-platform:3.0.0` and creates the GitHub Release.
+When configured and successfully executed in this repository, CI runs on the tag, publishes `ghcr.io/sujal1174/devops-platform:3.0.0`, and creates the GitHub Release.
 
 ---
 
@@ -215,19 +221,13 @@ Before deploying to AWS, configure an account-owned S3 state backend with a sepa
 
 ## Run Tests
 
-```bash
-pip install -r app/requirements-dev.txt
-pytest app/tests/ -v --cov=app --cov-report=term-missing
+Use the isolated runner to reproduce the CI lint, PostgreSQL migration and test checks without touching the development database:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ci-local.ps1
 ```
 
-Tests use SQLite by default. To run them on Postgres like CI does, set `DATABASE_URL`:
-
-```bash
-docker compose up -d postgres
-export DATABASE_URL=postgresql://devops:devops@localhost:5432/devopsdb
-(cd app && alembic upgrade head && alembic check)
-pytest app/tests/ -v --cov=app
-```
+The test fixtures drop and recreate tables. Never point pytest or `make test` at the running application's database or any persistent environment. See [Local CI checks](docs/local-ci.md) for details.
 
 ---
 
@@ -273,16 +273,20 @@ DevOps-Platform/
 
 ---
 
-## What I'd Add Next
+## Future Improvements
 
 - Deploy to a real cluster and turn on CD
 - ArgoCD for GitOps-style delivery
 - AWS Secrets Manager / External Secrets instead of Helm-managed secrets
 - JWT refresh tokens
-- Grafana dashboards as code
+- Shared rate-limit storage and multi-replica metrics collection
 
 ---
 
 ## License
 
 MIT
+
+## Credits
+
+Based on the original [DevOps Platform](https://github.com/APapafragkakis/DevOps-Platform) by **Alexandros Papafragkakis (APapafragkakis)**, licensed under the MIT License. The original application and architecture are retained; this version adds local verification, operational improvements, dashboard provisioning, safer rollback handling, and infrastructure documentation.

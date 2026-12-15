@@ -11,7 +11,7 @@ docker compose up -d --no-deps grafana
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\observability-smoke.ps1
 ```
 
-The first command recreates Grafana if its mounts changed. Its existing named data volume is retained. If you changed Grafana's default local admin credentials, run the script with `-GrafanaCredential (Get-Credential)` instead of relying on `admin/admin`.
+The first command recreates Grafana if its mounts changed. Its existing named data volume is retained. If you changed Grafana's default local admin credentials, invoke the script directly from your PowerShell session using `& .\scripts\observability-smoke.ps1 -GrafanaCredential (Get-Credential)` instead of relying on `admin/admin`.
 
 The smoke test checks Prometheus availability, the provisioned dashboard and Grafana's connection to Prometheus. It then sends a deliberate invalid login with a unique W3C trace ID, verifies the exact trace in Jaeger includes an HTTP span and PostgreSQL span, and checks that request counters and latency histogram buckets are scraped by Prometheus. It does not create application records.
 

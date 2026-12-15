@@ -26,5 +26,4 @@ Existing pytest tests reset database tables. Do not point them at the running de
 - Read-only smoke: 9/9 checks passed (Swagger, API health, metrics, unauthorized and invalid-token rejection, Grafana, both Prometheus targets, Jaeger).
 - Functional smoke: 18/18 checks passed, including the nine read-only checks plus registration, duplicate rejection, incorrect password rejection, JWT login, catalog bound, item creation, cache invalidation on create/delete and pagination.
 - Compose configuration validation and PowerShell script syntax checks also passed. The live script ran successfully in Windows PowerShell; agent-side Docker/socket access remains restricted.
-- Full pytest coverage, trace content, performance thresholds, resilience and deployment have not yet been verified.
-- Later phases: CI, tracing/dashboard verification, load testing, Helm/Kubernetes, delivery and infrastructure. No AWS resources are required for this baseline.
+- This is the initial baseline, before the later local CI, observability, load, Kubernetes, rollback and Terraform checks. See [the consolidated verification results](verification.md) for the subsequent testing scope.
