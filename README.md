@@ -1,284 +1,309 @@
-# DevOps Platform
+# FastAPI DevOps Platform
 
-A FastAPI service with the full delivery setup around it: CI/CD on GitHub Actions, a Helm chart tested on Kubernetes in CI, Terraform for AWS, and metrics and tracing.
+**A containerized REST API with automated delivery, Kubernetes orchestration, observability, and infrastructure as code.**
 
-Maintained by [Sujal Singh](https://github.com/Sujal1174) as a hands-on backend and DevOps project, with reproducible local testing, observability, Kubernetes verification, rollback testing, and infrastructure validation.
+`Python 3.12` · `FastAPI` · `PostgreSQL` · `Redis` · `Docker` · `Kubernetes` · `Helm` · `GitHub Actions` · `Terraform`
 
----
+Maintained by [Sujal Singh](https://github.com/Sujal1174).
 
-## What's in it
+[Quick start](#quick-start) · [Architecture](#system-architecture) · [API reference](#api-reference) · [Delivery pipeline](#delivery-pipeline) · [Verification](#reproduce-the-checks)
 
-- CI on every push and PR: lint, tests on Postgres, migration checks, security scans, k6 load test, and a Kubernetes end-to-end test of the Helm chart on kind
-- Images pushed to GHCR from `main` and from version tags, with a GitHub Release per tag
-- CD workflow that deploys to staging and production with Helm and rolls back on failure (runs once the cluster secrets are set, see below)
-- Terraform for an AWS setup (VPC, EKS, RDS), checked with `fmt` and `validate` in CI
-- FastAPI + PostgreSQL + Redis backend with JWT auth, caching and rate limiting
-- Prometheus metrics, Grafana, and OpenTelemetry tracing to Jaeger
-- Dependabot for Python packages, GitHub Actions, the Docker base image and Terraform
+## Project overview
 
-## Architecture
+The application is a small, authenticated item-management API. The main focus of this project is the engineering around that application: building repeatable environments, validating changes before release, monitoring service behavior, managing database migrations, scaling workloads, and recovering from unsuccessful deployments.
 
-Target AWS setup from `terraform/` and the Helm chart. AWS deployment has not been performed in this project checkout. The chart has been verified locally on Docker Desktop Kubernetes, and the CI workflow defines a kind end-to-end test.
+The same API runs locally with Docker Compose and can be deployed to Kubernetes using a Helm chart. AWS infrastructure is defined separately in Terraform.
 
-```
-                         ┌──────────────────────────────────┐
-                         │          GitHub Actions          │
-                         │  lint → test → scan → load test  │
-                         │  → kind e2e → build → deploy     │
-                         └────────────┬─────────────────────┘
-                                      │ push image
-                                      ▼
-                              ┌──────────────┐
-                              │  GHCR Image  │
-                              │  Registry    │
-                              └──────┬───────┘
-                                     │ helm upgrade
-          ┌──────────────────────────▼────────────────────────────┐
-          │                    AWS EKS Cluster                    │
-          │   ┌──────────────────────────────────────────────┐    │
-          │   │           devops-platform namespace          │    │
-          │   │   ┌─────────┐  ┌─────────┐  ┌─────────┐      │    │
-          │   │   │  Pod 1  │  │  Pod 2  │  │  Pod N  │      │    │
-          │   │   │FastAPI  │  │FastAPI  │  │FastAPI  │      │    │
-          │   │   └────┬────┘  └────┬────┘  └────┬────┘      │    │
-          │   │        └───────────┬┘             │  HPA     │    │
-          │   │               ┌───▼──────┐   min:2 max:6     │    │
-          │   │               │ Service  │                   │    │
-          │   │               └───┬──────┘                   │    │
-          │   │               ┌───▼──────┐                   │    │
-          │   │               │  Ingress │                   │    │
-          │   └───────────────┴──────────┴───────────────────┘    │
-          │         │                        │                    │
-          │  ┌──────▼──────┐       ┌─────────▼──────┐             │
-          │  │ RDS Postgres │      │     Redis      │             │
-          │  │ (private)    │      │                │             │
-          │  └─────────────┘       └────────────────┘             │
-          └───────────────────────────────────────────────────────┘
+### Verified results
+
+| Area | Recorded local result |
+| --- | --- |
+| API and dependency checks | 9/9 baseline checks and 18/18 functional checks passed |
+| Automated testing | 17/17 tests passed; **89.82%** code coverage |
+| Load testing | **24.8 ms** p95 latency; **0/71** failed HTTP requests |
+| Kubernetes | Scaled from 2 to 3 replicas and back; rolling restart verified |
+| Deployment recovery | Recovered from an intentionally failed Helm upgrade |
+| Observability | 9/9 checks passed; Grafana dashboard and Jaeger traces verified |
+| Infrastructure | Terraform formatting and validation passed without provisioning AWS |
+
+Results were recorded on 30 December 2026 in a local Docker Desktop environment. The k6 result is from a controlled 70-second smoke test with up to two virtual users, not a production capacity benchmark.
+
+**Deployment status:** local application, Kubernetes and rollback verification are complete. Remote GitHub Actions execution, GHCR publishing and live AWS deployment have not been independently verified for this checkout.
+
+See the full [verification record](docs/verification.md) for commands, evidence and limitations.
+
+## System architecture
+
+### Local runtime
+
+All six services run on a shared Docker Compose network.
+
+```mermaid
+flowchart LR
+    Client["Client / Swagger UI"] --> API["FastAPI"]
+    API --> DB[("PostgreSQL 16")]
+    API --> Cache[("Redis 7")]
+    API -->|"OTLP traces"| Jaeger["Jaeger"]
+    Prom["Prometheus"] -->|"Scrape /metrics"| API
+    Grafana["Grafana"] -->|"Query metrics"| Prom
 ```
 
----
+- **FastAPI** handles authentication and item operations.
+- **PostgreSQL** stores users and items; Alembic manages schema changes.
+- **Redis** caches paginated item queries for 60 seconds by default. Writes invalidate the cache, and requests fall back to PostgreSQL when Redis is unavailable.
+- **Prometheus and Grafana** collect and visualize application metrics.
+- **OpenTelemetry and Jaeger** provide request tracing, including database spans.
 
-## Tech Stack
+### Kubernetes and target cloud architecture
 
-| Layer              | Technology                                              |
-|--------------------|---------------------------------------------------------|
-| Application        | Python 3.12 / FastAPI / SQLAlchemy                      |
-| Authentication     | JWT (PyJWT) + bcrypt password hashing                   |
-| Database           | PostgreSQL 16 + Alembic migrations                      |
-| Caching            | Redis 7 (cache-aside, TTL 60s, app keeps working without Redis) |
-| Rate Limiting      | slowapi (60 req/min reads, 30 req/min writes)           |
-| Observability      | Prometheus + Grafana, OpenTelemetry tracing to Jaeger   |
-| Containerization   | Docker (multi-stage build, non-root user)               |
-| Local Dev          | Docker Compose (app + postgres + redis + jaeger + prometheus + grafana) |
-| CI/CD              | GitHub Actions                                          |
-| Testing            | pytest on Postgres, k6 load test, Helm e2e on kind      |
-| Security           | Trivy (dependencies and image), Dependabot              |
-| Image Registry     | GitHub Container Registry (GHCR)                        |
-| Infrastructure     | Terraform (AWS VPC + EKS + RDS)                         |
-| Orchestration      | Kubernetes via Helm chart (HPA, rolling updates)        |
+```mermaid
+flowchart TB
+    GH["GitHub Actions"] --> Registry["GHCR"]
+    GH -->|"Helm deployment"| Release
+    Users["API clients"] --> Ingress["Ingress"]
+    subgraph EKS["Target AWS EKS cluster"]
+        Ingress --> Service["ClusterIP Service"]
+        Service --> Release["FastAPI Deployment"]
+        Release --> P1["Pod 1"]
+        Release --> P2["Pod 2"]
+        Release -.-> PN["Additional replicas"]
+        HPA["HPA: 2–6 replicas"] -.-> Release
+    end
+    Registry -->|"Container image"| Release
+    P1 & P2 & PN --> RDS[("Private RDS PostgreSQL")]
+    P1 & P2 & PN --> Redis[("Redis dependency")]
+```
 
----
+The Helm chart defines rolling updates, readiness and liveness probes, resource requests and limits, an optional Ingress, and CPU-based horizontal pod autoscaling (2–6 replicas at a 70% target CPU utilization).
 
-## Quick Start (Docker)
+Local Kubernetes verification uses Docker Desktop, isolated PostgreSQL and Redis deployments, manual scaling and a ClusterIP Service. The AWS design is a target architecture: Terraform defines VPC, EKS and RDS, but Redis, ingress and associated production services still require provisioning and configuration.
 
-Prerequisites: Docker + Docker Compose
+## Quick start
+
+### 1. Start the stack
+
+Install Git and Docker with Docker Compose (Docker Desktop on Windows), then run:
 
 ```bash
 git clone https://github.com/Sujal1174/FastAPI-DevOps-Platform.git
 cd FastAPI-DevOps-Platform
-
 docker compose up -d --build
+docker compose ps
 ```
 
-| Service    | URL                            |
-|------------|--------------------------------|
-| API docs   | http://localhost:8000/docs     |
-| Metrics    | http://localhost:8000/metrics  |
-| Grafana    | http://localhost:3000 (admin/admin) |
-| Prometheus | http://localhost:9090          |
-| Jaeger UI  | http://localhost:16686         |
+### 2. Open the application and monitoring tools
 
-Grafana comes with Prometheus already added as a data source and provisions the [API overview dashboard](http://localhost:3000/d/devops-api-overview). Traces show up in Jaeger under the `devops-platform` service after a few requests.
+| Component | Address |
+| --- | --- |
+| Swagger / interactive API | [localhost:8000/docs](http://localhost:8000/docs) |
+| ReDoc | [localhost:8000/redoc](http://localhost:8000/redoc) |
+| API health | [localhost:8000/health](http://localhost:8000/health) |
+| Application metrics | [localhost:8000/metrics](http://localhost:8000/metrics) |
+| Grafana dashboard | [localhost:3000](http://localhost:3000/d/devops-api-overview) |
+| Prometheus | [localhost:9090](http://localhost:9090) |
+| Jaeger | [localhost:16686](http://localhost:16686) |
 
-The Compose stack uses development-only credentials and published local services. Do not expose this configuration to an untrusted network.
+Grafana is provisioned with a Prometheus data source and an API overview dashboard. Its local login is `admin / admin`. Generate a few API requests and select `devops-platform` in Jaeger to inspect traces.
 
-## Local verification
-
-The local Windows/Docker Desktop verification results and commands are collected in [Verification and deployment notes](docs/verification.md). Recorded results include 17/17 pytest tests with 89.82% coverage, a controlled k6 run with 24.8 ms p95 latency and zero failed requests out of 71, Kubernetes scaling and rolling restart, Helm failed-upgrade recovery, and backend-free Terraform validation. Remote GitHub Actions execution and AWS deployment are separate, unverified activities.
-
----
-
-## Authentication Flow
-
-All `/items` endpoints require a JWT token.
+### 3. Check and manage the environment
 
 ```bash
-# 1. Register
+docker compose logs -f app
+docker compose stop
+docker compose down
+```
+
+Stopping the stack preserves named volumes. Avoid `docker compose down -v` unless you explicitly intend to remove the stored local data.
+
+> The Compose configuration uses development credentials and publishes service ports. Run it only on a trusted local machine or network.
+
+## API reference
+
+| Method | Endpoint | Authentication | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health` | No | Report service and dependency health |
+| POST | `/auth/register` | No | Register a user |
+| POST | `/auth/token` | No | Exchange credentials for a JWT |
+| GET | `/items?skip=0&limit=10` | JWT | Fetch paginated items |
+| POST | `/items` | JWT | Create an item |
+| DELETE | `/items/{item_id}` | JWT | Delete an item |
+| GET | `/metrics` | No | Expose Prometheus metrics |
+
+### Try an authenticated request
+
+In a Bash-compatible shell:
+
+```bash
+# Register a test user
 curl -X POST http://localhost:8000/auth/register \
   -H "Content-Type: application/json" \
-  -d '{"username": "alex", "password": "secret"}'
+  -d '{"username":"demo_user","password":"local-demo-password"}'
 
-# 2. Login — get token
+# Request the access token
 curl -X POST http://localhost:8000/auth/token \
-  -d "username=alex&password=secret"
+  -d "username=demo_user&password=local-demo-password"
 
-# 3. Use token
+# Replace <token> with the returned access_token
 curl http://localhost:8000/items \
   -H "Authorization: Bearer <token>"
 ```
 
-Or use the **Authorize** button in Swagger UI at `/docs`.
+Alternatively, open Swagger UI and use **Authorize** after registration. On Windows, Bash commands can be run in Git Bash or WSL.
 
----
+The application uses bcrypt password hashing and JWT access tokens with a default 30-minute lifetime. Item reads are limited to 60 requests/minute and item writes to 30 requests/minute per IP by the configured rate limiter. The current limiter is process-local, and the item collection is shared between authenticated users rather than isolated by owner.
 
-## Make Commands
+## Delivery pipeline
 
-```bash
-make help        # List all commands
-make up          # Start all services
-make down        # Stop all services
-make logs        # Follow app logs
-make test        # Run tests with coverage
-make lint        # Run flake8
-make migrate     # Run Alembic migrations
-make migration msg="add users table"
-make health      # Curl /health
-make clean       # Remove containers + volumes
+The GitHub Actions workflows describe a path from source code to a versioned container image, followed by environment-specific deployment.
+
+```mermaid
+flowchart TD
+    Commit["Push / pull request / version tag"] --> Lint["Lint"]
+    Commit --> TF["Terraform validation"]
+    Lint --> Tests["PostgreSQL migrations + pytest"]
+    Lint --> Scan["Trivy dependency scan"]
+    Tests & Scan --> Load["k6 smoke test"]
+    Tests & Scan --> E2E["Image scan + Helm / kind E2E"]
+    Load & E2E --> Publish["Publish to GHCR: main / version tags"]
+    Publish -->|"Version tag"| Release["GitHub Release"]
+    Publish -->|"Successful main CI"| Stage["Staging upgrade + health check"]
+    Stage -->|"Production environment approval, if configured"| Prod["Production upgrade + health check"]
+    Stage & Prod -.->|"Failed upgrade or health check"| Rollback["Restore last healthy Helm revision"]
 ```
 
----
+### Continuous integration
 
-## CI/CD Flow
+Defined in [ci.yml](.github/workflows/ci.yml):
 
-```
-CI: push / PR (main, develop), tags v*
-    │
-    ├── lint         flake8
-    ├── terraform    fmt -check + validate
-    ├── test         Postgres service → alembic upgrade + alembic check → pytest (coverage ≥ 85%)
-    ├── security     Trivy on Python dependencies
-    ├── load-test    docker compose + k6 smoke test (p95 < 500ms, error rate < 1%)
-    ├── e2e          build image → Trivy image scan → helm lint → kind cluster → helm install/upgrade → API smoke test
-    ├── build        push image to GHCR (main and v* tags only)
-    └── release      GitHub Release with generated notes (v* tags only)
+| Check | Coverage |
+| --- | --- |
+| Lint | Flake8 |
+| Database | Apply migrations and check model/schema consistency |
+| Tests | pytest against PostgreSQL, minimum 85% coverage |
+| Security | Trivy dependency and container image scans |
+| Performance | k6: p95 below 500 ms, failures below 1%, all status checks passing |
+| Kubernetes E2E | Helm lint, ephemeral kind cluster, chart install/upgrade and API smoke test |
+| Infrastructure | Terraform format check, backend-free initialization and validation |
 
-CD: after CI succeeds on main, only if deploy settings exist
-    ├── deploy staging   helm upgrade → smoke test /health → rollback on failure
-    └── deploy prod      manual approval → helm upgrade → rollback on failure
-```
+Dependabot is configured for Python dependencies, GitHub Actions, Docker and Terraform.
 
-Image tags: `sha-<short sha>` for every build, `latest` for `main`, and `X.Y.Z` / `X.Y` for version tags.
+Successful eligible pushes to `main` or version tags publish images to `ghcr.io/sujal1174/devops-platform`. The configured tagging strategy uses `sha-<short-sha>`, `latest` on the default branch, and semantic-version tags (`X.Y.Z` and `X.Y`) for releases.
 
-CD needs these repository settings:
+### Continuous delivery
 
-- secrets `KUBE_CONFIG_STAGING`, `KUBE_CONFIG_PROD` (base64 kubeconfig, as repository secrets)
-- variables `STAGING_URL`, `PROD_URL`
-- environments `staging` and `production` (add required reviewers on `production`)
+Defined in [cd.yml](.github/workflows/cd.yml). A successful CI push on `main` triggers a configuration check. The deployment jobs upgrade an existing Helm release, verify its health and roll back to the previously deployed revision when an upgrade or smoke test fails.
 
-The release must be installed once with `helm upgrade --install` (see below) in the `devops-platform-staging` and `devops-platform` namespaces, CD only updates the image.
+To enable remote deployment, configure:
 
-### Releases
+| GitHub setting | Values |
+| --- | --- |
+| Repository secrets | `KUBE_CONFIG_STAGING`, `KUBE_CONFIG_PROD` (base64-encoded kubeconfigs) |
+| Repository variables | `STAGING_URL`, `PROD_URL` |
+| Environments | `staging`, `production` (configure required reviewers for production) |
+| Existing Helm release | `devops-platform` in each target namespace |
+
+Staging uses `devops-platform-staging`; production uses `devops-platform`. Install the releases before enabling CD. The workflow updates their image repository and tag while reusing existing Helm values.
+
+Releases are triggered by version tags, for example:
 
 ```bash
 git tag v3.0.0
 git push origin v3.0.0
 ```
 
-When configured and successfully executed in this repository, CI runs on the tag, publishes `ghcr.io/sujal1174/devops-platform:3.0.0`, and creates the GitHub Release.
+Use an unused version tag when creating a new release.
 
----
+## Reproduce the checks
 
-## Deploy with Helm
+PowerShell commands below are intended for the repository root on Windows. Start Docker Desktop before running container-based checks.
 
-```bash
-helm upgrade --install devops-platform ./helm/devops-platform \
-  -n devops-platform --create-namespace \
-  --set secrets.databaseUrl="postgresql://..." \
-  --set secrets.secretKey="your-secret-key" \
-  --set secrets.redisUrl="redis://..." \
-  --set image.tag="sha-abc1234"
-```
+| Task | Script or guide |
+| --- | --- |
+| API and dependency smoke checks | `scripts/baseline-smoke.ps1` · [Guide](docs/phase-1-baseline.md) |
+| Isolated lint, migrations and tests | `scripts/ci-local.ps1` · [Guide](docs/local-ci.md) |
+| Metrics and tracing | `scripts/observability-smoke.ps1` · [Guide](docs/observability.md) |
+| k6 workload | [Load testing guide](docs/load-testing.md) |
+| Kubernetes scaling and restart | `scripts/k8s-local.ps1` · [Guide](docs/local-kubernetes.md) |
+| Helm rollback rehearsal | `scripts/cd-local.ps1` · [Guide](docs/local-cd.md) |
+| Terraform validation | `scripts/terraform-check.ps1` · [Guide](docs/terraform-validation.md) |
 
-Pods run database migrations on start. A Postgres advisory lock makes sure only one pod migrates at a time.
-
-To send traces, set `env.OTEL_EXPORTER_OTLP_ENDPOINT` to your OTLP HTTP collector.
-
----
-
-## Deploy Infrastructure (Terraform)
-
-Validate infrastructure locally without accessing AWS or provisioning resources:
-
-```powershell
-powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\terraform-check.ps1
-```
-
-Before deploying to AWS, configure an account-owned S3 state backend with a separate key for each environment using `terraform/backend.tfbackend.example`, and review the prerequisites in [Infrastructure validation](docs/terraform-validation.md).
-
-> **Cost note:** EKS, worker nodes, NAT gateways, and RDS may incur charges. Local validation does not provision them.
-
----
-
-## Run Tests
-
-Use the isolated runner to reproduce the CI lint, PostgreSQL migration and test checks without touching the development database:
+For example, run the isolated CI checks:
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\ci-local.ps1
 ```
 
-The test fixtures drop and recreate tables. Never point pytest or `make test` at the running application's database or any persistent environment. See [Local CI checks](docs/local-ci.md) for details.
+**Important:** pytest fixtures drop and recreate tables. Never run them against the application's persistent database or a production environment. Use the isolated CI runner instead.
 
----
+### Kubernetes rehearsal
 
-## Repository Structure
+Enable Kubernetes in Docker Desktop, install Helm, and ensure the local node is ready.
 
-```
-DevOps-Platform/
-├── app/
-│   ├── main.py              # routes, rate limiting, JWT protection
-│   ├── auth.py              # JWT token creation and validation
-│   ├── cache.py             # Redis layer with graceful degradation
-│   ├── tracing.py           # OpenTelemetry setup (OTLP to Jaeger)
-│   ├── database.py
-│   ├── models.py
-│   ├── schemas.py
-│   ├── crud.py
-│   ├── Dockerfile           # multi-stage, non-root, healthcheck
-│   ├── migrations/
-│   │   └── versions/
-│   │       ├── 0001_initial_items_table.py
-│   │       └── 0002_add_users_table.py
-│   └── tests/
-│       ├── test_main.py     # API tests
-│       └── test_cache.py    # cache tests with fakeredis
-├── helm/
-│   └── devops-platform/     # Helm chart (Deployment, Service, Ingress, HPA, Secret)
-├── k8s/
-│   └── e2e-deps.yaml        # Postgres + Redis for the kind e2e job
-├── load-tests/
-│   └── smoke.js             # k6 load test (runs in CI)
-├── monitoring/
-│   ├── prometheus.yml
-│   └── grafana/             # Grafana data source provisioning
-├── terraform/               # AWS VPC + EKS + RDS
-├── docker-compose.yml
-├── Makefile
-└── .github/
-    ├── dependabot.yml
-    └── workflows/
-        ├── ci.yml           # lint, tests, scans, load test, e2e, build, release
-        └── cd.yml           # staging → approval → production
+```powershell
+kubectl --context docker-desktop get nodes
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\k8s-local.ps1
 ```
 
----
+The runner creates an isolated `devops-platform-local` namespace and verifies installation, scaling, rolling restart and dependency connectivity. It disables Ingress and HPA for the local exercise. If a healthy release already exists, refer to the guide for the `-Resume` option.
 
-## Future Improvements
+Next, rehearse a successful upgrade, an intentional failure and a recovery:
 
-- Deploy to a real cluster and turn on CD
-- ArgoCD for GitOps-style delivery
-- AWS Secrets Manager / External Secrets instead of Helm-managed secrets
-- JWT refresh tokens
-- Shared rate-limit storage and multi-replica metrics collection
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\cd-local.ps1
+```
 
----
+### Deploy to another configured Kubernetes cluster
+
+With the correct Kubernetes context selected and PostgreSQL/Redis already available, use the chart:
+
+```bash
+helm upgrade --install devops-platform ./helm/devops-platform \
+  -n devops-platform --create-namespace \
+  --set secrets.databaseUrl="postgresql://..." \
+  --set secrets.redisUrl="redis://..." \
+  --set secrets.secretKey="<your-secret-key>" \
+  --set image.tag="<published-image-tag>"
+```
+
+Supply environment-specific values, restricted credentials and an available image. Set `env.OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP HTTP collector if tracing is required. Application startup runs Alembic migrations using a PostgreSQL advisory lock to avoid simultaneous migrations by multiple replicas.
+
+## Infrastructure as code
+
+The [Terraform configuration](terraform/) defines an AWS network spanning three availability zones, an EKS cluster with managed worker nodes, and private RDS PostgreSQL infrastructure.
+
+Validate it locally without provisioning cloud resources:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\terraform-check.ps1
+```
+
+Before a real deployment, review the [infrastructure guide](docs/terraform-validation.md) and configure an account-owned S3 backend using [the backend template](terraform/backend.tfbackend.example), with separate state keys for each environment.
+
+AWS planning, live resource availability and deployment remain unverified. EKS, NAT gateways, worker nodes and RDS can incur costs; local validation does not create them.
+
+## Repository map
+
+| Path | Responsibility |
+| --- | --- |
+| [app/](app/) | FastAPI routes, authentication, caching, persistence and tests |
+| [helm/devops-platform/](helm/devops-platform/) | Kubernetes manifests packaged as a Helm chart |
+| [k8s/](k8s/) | Temporary dependencies for Kubernetes E2E checks |
+| [monitoring/](monitoring/) | Prometheus configuration and Grafana provisioning |
+| [load-tests/](load-tests/) | k6 smoke workload |
+| [terraform/](terraform/) | AWS infrastructure definition |
+| [scripts/](scripts/) | Repeatable local verification scripts |
+| [.github/](.github/) | CI/CD workflows and dependency update configuration |
+| [docs/](docs/) | Operational guides and recorded test results |
+| [docker-compose.yml](docker-compose.yml) | Local six-service environment |
+| [Makefile](Makefile) | Development command shortcuts |
+
+Where GNU Make is available, use `make help` to list shortcuts such as `make up`, `make down`, `make logs`, `make health`, `make lint` and `make migrate`. The `make clean` target removes volumes as well as containers.
+
+## Next steps
+
+- Execute and verify the remote CI/CD workflows and publish a release to GHCR.
+- Provision an AWS environment, including Redis, ingress, TLS and secure secret management.
+- Verify automated HPA behavior and multi-replica metrics collection under sustained traffic.
+- Add shared rate-limit storage, refresh tokens and item ownership authorization.
+- Evaluate GitOps delivery with Argo CD and expand performance and failure testing.
+
